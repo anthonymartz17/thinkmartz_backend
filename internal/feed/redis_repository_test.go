@@ -60,6 +60,141 @@ func TestAddToFeed(t *testing.T) {
 		// assert
 		assert.Error(t, gotErr)
 	})
+
+	t.Run("skips when follower's feed does not exist", func(t *testing.T) {
+		// arrange
+		redisRepo, client := newTestRedisRepo(t)
+		ctx := t.Context()
+
+		followerID := uuid.New()
+		key := feed.Key(followerID)
+		p := post.Post{
+			ID:        uuid.New(),
+			CreatedAt: time.Now(),
+		}
+
+		// act
+		gotErr := redisRepo.AddToFeed(ctx, p, []uuid.UUID{followerID})
+
+		// assert
+		require.NoError(t, gotErr)
+		exists, err := client.Exists(ctx, key).Result()
+		require.NoError(t, err)
+		assert.Zero(t, exists, "fan-out should skip, not create, a missing feed")
+	})
+
+	t.Run("trims to the max feed size", func(t *testing.T) {
+		// arrange
+		redisRepo, client := newTestRedisRepo(t)
+		ctx := t.Context()
+		followerID := uuid.New()
+		key := feed.Key(followerID)
+
+		now := time.Now()
+		oldest := uuid.New()
+		ids := make([]uuid.UUID, feed.FeedMaxSize)
+		for i := range feed.FeedMaxSize {
+			id := uuid.New()
+			if i == 0 {
+				id = oldest
+			}
+			ids[i] = id
+			// earlier index = older: i=0 is oldest.
+			seedMember(ctx, t, client, key, id, now.Add(time.Duration(i)*time.Second))
+		}
+
+		p := post.Post{
+			ID:        uuid.New(),
+			CreatedAt: now.Add(time.Duration(feed.FeedMaxSize) * time.Second), // newest
+		}
+
+		// act
+		gotErr := redisRepo.AddToFeed(ctx, p, []uuid.UUID{followerID})
+
+		// assert
+		require.NoError(t, gotErr)
+		card, err := client.ZCard(ctx, key).Result()
+		require.NoError(t, err)
+		assert.EqualValues(t, feed.FeedMaxSize, card, "feed should be trimmed to FeedMaxSize, not FeedMaxSize+1")
+
+		_, err = client.ZScore(ctx, key, p.ID.String()).Result()
+		assert.NoError(t, err, "newly added post should be present")
+
+		_, err = client.ZScore(ctx, key, oldest.String()).Result()
+		assert.ErrorIs(t, err, redis.Nil, "the single oldest member should have been evicted")
+	})
+
+	t.Run("empty followerIDs is a no-op", func(t *testing.T) {
+		// arrange
+		redisRepo, _ := newTestRedisRepo(t)
+		ctx := t.Context()
+		p := post.Post{ID: uuid.New(), CreatedAt: time.Now()}
+
+		// act
+		gotErr := redisRepo.AddToFeed(ctx, p, nil)
+
+		// assert
+		assert.NoError(t, gotErr)
+	})
+}
+
+func TestRemoveFromFeeds(t *testing.T) {
+	t.Run("removes the post from the follower's feed", func(t *testing.T) {
+		// arrange
+		redisRepo, client := newTestRedisRepo(t)
+		ctx := t.Context()
+		followerID := uuid.New()
+		key := feed.Key(followerID)
+		postID := uuid.New()
+		seedMember(ctx, t, client, key, postID, time.Now())
+
+		// act
+		gotErr := redisRepo.RemoveFromFeeds(ctx, postID, []uuid.UUID{followerID})
+
+		// assert
+		require.NoError(t, gotErr)
+		_, err := client.ZScore(ctx, key, postID.String()).Result()
+		assert.ErrorIs(t, err, redis.Nil, "post should no longer be in the follower's feed")
+	})
+
+	t.Run("missing member is a no-op", func(t *testing.T) {
+		// arrange
+		redisRepo, client := newTestRedisRepo(t)
+		ctx := t.Context()
+		followerID := uuid.New()
+		key := feed.Key(followerID)
+		seedMember(ctx, t, client, key, uuid.New(), time.Now())
+
+		// act
+		gotErr := redisRepo.RemoveFromFeeds(ctx, uuid.New(), []uuid.UUID{followerID})
+
+		// assert
+		assert.NoError(t, gotErr, "removing a member that was never added should not error")
+	})
+
+	t.Run("empty followerIDs is a no-op", func(t *testing.T) {
+		// arrange
+		redisRepo, _ := newTestRedisRepo(t)
+
+		// act
+		gotErr := redisRepo.RemoveFromFeeds(t.Context(), uuid.New(), nil)
+
+		// assert
+		assert.NoError(t, gotErr)
+	})
+
+	t.Run("context cancelled", func(t *testing.T) {
+		// arrange
+		redisRepo, _ := newTestRedisRepo(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		// act
+		gotErr := redisRepo.RemoveFromFeeds(ctx, uuid.New(), []uuid.UUID{uuid.New()})
+
+		// assert
+		assert.Error(t, gotErr)
+	})
 }
 
 func TestGet(t *testing.T) {
@@ -243,6 +378,50 @@ func TestSet(t *testing.T) {
 
 		// act
 		gotErr := redisRepo.Set(ctx, uuid.New(), []feed.Entry{entry})
+
+		// assert
+		assert.Error(t, gotErr)
+	})
+}
+
+func TestInvalidateFeedByUser(t *testing.T) {
+	t.Run("deletes an existing feed", func(t *testing.T) {
+		// arrange
+		redisRepo, client := newTestRedisRepo(t)
+		ctx := t.Context()
+		userID := uuid.New()
+		key := feed.Key(userID)
+		seedMember(ctx, t, client, key, uuid.New(), time.Now())
+
+		// act
+		gotErr := redisRepo.InvalidateFeedByUser(ctx, userID)
+
+		// assert
+		require.NoError(t, gotErr)
+		exists, err := client.Exists(ctx, key).Result()
+		require.NoError(t, err)
+		assert.Zero(t, exists, "feed key should no longer exist after invalidation")
+	})
+
+	t.Run("missing key is a no-op", func(t *testing.T) {
+		// arrange
+		redisRepo, _ := newTestRedisRepo(t)
+
+		// act
+		gotErr := redisRepo.InvalidateFeedByUser(t.Context(), uuid.New())
+
+		// assert
+		assert.NoError(t, gotErr)
+	})
+
+	t.Run("context cancelled", func(t *testing.T) {
+		// arrange
+		redisRepo, _ := newTestRedisRepo(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		// act
+		gotErr := redisRepo.InvalidateFeedByUser(ctx, uuid.New())
 
 		// assert
 		assert.Error(t, gotErr)

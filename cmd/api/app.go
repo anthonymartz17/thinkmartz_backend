@@ -12,6 +12,7 @@ import (
 	"github.com/anthonymartz17/thinkmartz_backend/internal/redis"
 	httpTransport "github.com/anthonymartz17/thinkmartz_backend/internal/transport/http"
 	"github.com/anthonymartz17/thinkmartz_backend/internal/transport/http/middleware"
+	"github.com/anthonymartz17/thinkmartz_backend/internal/user"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/fx"
 )
@@ -25,6 +26,7 @@ func NewApp() *fx.App {
 		httpTransport.Module,
 		post.Module,
 		feed.Module,
+		user.Module,
 		fx.Provide(logging.NewLogger),
 		fx.Provide(database.NewPostgresPool),
 		fx.Provide(redis.NewRedisClient),
