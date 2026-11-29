@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/anthonymartz17/thinkmartz_backend/internal/post"
+	"github.com/anthonymartz17/thinkmartz_backend/internal/user"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
@@ -41,6 +42,9 @@ var _ post.FeedWriter = (*RedisRepository)(nil)
 
 // validates RedisRepository implements Cache interface
 var _ Cache = (*RedisRepository)(nil)
+
+// validates RedisRepository implements FeedInvalidator interface
+var _ user.FeedInvalidator = (*RedisRepository)(nil)
 
 // RedisRepository provides a *redis.Client to interact with redis
 type RedisRepository struct {
@@ -156,6 +160,15 @@ func (r *RedisRepository) Set(ctx context.Context, userID uuid.UUID, feed []Entr
 
 	if err != nil {
 		return fmt.Errorf("set feed entries: %w", err)
+	}
+	return nil
+}
+
+// InvalidateFeedByUser deletes the user's cached feed so the next read
+// rebuilds it. Deleting a missing key is a no-op.
+func (r *RedisRepository) InvalidateFeedByUser(ctx context.Context, userID uuid.UUID) error {
+	if err := r.client.Del(ctx, Key(userID)).Err(); err != nil {
+		return fmt.Errorf("invalidate feed: %w", err)
 	}
 	return nil
 }

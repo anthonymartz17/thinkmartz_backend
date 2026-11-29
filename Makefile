@@ -58,6 +58,12 @@ mocks:
 	mockgen -source=internal/feed/reader.go \
 		-destination=internal/feed/mocks/mock_reader.go \
 		-package=mocks
+	mockgen -source=internal/user/repository.go \
+		-destination=internal/user/mocks/mock_repository.go \
+		-package=mocks
+	mockgen -source=internal/user/feed_Invalidator.go \
+		-destination=internal/user/mocks/mock_feed_invalidator.go \
+		-package=mocks
 
 ## --- Docker ---
 
