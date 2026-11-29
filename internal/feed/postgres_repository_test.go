@@ -262,6 +262,29 @@ func TestListWithCelebrityPosts(t *testing.T) {
 		assert.Equal(t, strangerPost, gotPosts[1].ID)
 	})
 
+	t.Run("a post already in ids from a celebrity followee is not duplicated", func(t *testing.T) {
+		// arrange
+		ctx := t.Context()
+		pool := newTestPool(t)
+		repo := feed.NewPostgresRepository(pool)
+		userA := newTestUser(ctx, t, pool)
+		celeb := newTestUser(ctx, t, pool)
+		seedFollow(ctx, t, pool, userA.ID, celeb.ID)
+		setFollowerCount(ctx, t, pool, celeb.ID, threshold)
+		celebPost := seedPost(ctx, t, pool, celeb.ID, time.Now())
+
+		// act: celebPost's ID is passed in ids (as it would be if cached
+		// before celeb crossed the threshold), and celeb already qualifies
+		// as a celebrity, so the live join independently returns the same
+		// post too — this is the overlap UNION (not UNION ALL) must dedupe.
+		gotPosts, gotErr := repo.ListWithCelebrityPosts(ctx, userA.ID, []uuid.UUID{celebPost}, threshold, 20)
+
+		// assert
+		require.NoError(t, gotErr)
+		require.Len(t, gotPosts, 1, "the post should appear exactly once, not duplicated")
+		assert.Equal(t, celebPost, gotPosts[0].ID)
+	})
+
 	t.Run("boundary: follower_count == threshold is included", func(t *testing.T) {
 		// arrange
 		ctx := t.Context()

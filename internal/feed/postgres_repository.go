@@ -119,7 +119,10 @@ func (r *PostgresRepository) ListNonCelebrityFeedEntries(ctx context.Context, us
 
 // ListWithCelebrityPosts returns the posts with the given IDs merged with the
 // newest posts from celebrities that userID follows (follower_count >=
-// threshold), newest first, up to limit in total.
+// threshold), newest first, up to limit in total. Uses UNION (not UNION ALL)
+// to dedupe: a post can appear in both halves when its author crossed the
+// celebrity threshold after the post was already fanned out and cached, so
+// its ID is both in ids and returned live by the celebrity join.
 func (r *PostgresRepository) ListWithCelebrityPosts(ctx context.Context, userID uuid.UUID, ids []uuid.UUID, threshold, limit int) ([]post.Post, error) {
 
 	query := `
@@ -129,7 +132,7 @@ func (r *PostgresRepository) ListWithCelebrityPosts(ctx context.Context, userID 
 			FROM posts p
 			WHERE p.id = ANY($2)
 		)
-		UNION ALL
+		UNION
 		(
 			SELECT p.id, p.user_id, p.content, p.like_count,
 						p.comment_count, p.created_at, p.updated_at
