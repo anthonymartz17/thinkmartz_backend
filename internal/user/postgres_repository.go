@@ -28,23 +28,29 @@ func NewPostgresRepository(p *pgxpool.Pool) *PostgresRepository {
 	return &PostgresRepository{pool: p}
 }
 
-// SaveFollow inserts the follow, skipping duplicates.
-func (r *PostgresRepository) SaveFollow(ctx context.Context, f Follow) error {
+// SaveFollow records that f.FollowerID follows f.FolloweeID.
+// Returns true for created follow and false if the follow already existed (no-op), and
+// ErrUserNotFound if the followee does not exist.
+func (r *PostgresRepository) SaveFollow(ctx context.Context, f Follow) (bool, error) {
 	const query = `
 		INSERT INTO follows (follower_id, followee_id)
 		VALUES ($1, $2)
 		ON CONFLICT (follower_id, followee_id) DO NOTHING`
 
-	if _, err := r.pool.Exec(ctx, query, f.FollowerID, f.FolloweeID); err != nil {
+	tag, err := r.pool.Exec(ctx, query, f.FollowerID, f.FolloweeID)
+
+	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) &&
 			pgErr.Code == _foreignKeyViolation &&
 			pgErr.ConstraintName == _followeeFKey {
-			return ErrUserNotFound
+			return false, ErrUserNotFound
 		}
-		return fmt.Errorf("save follow: %w", err)
+		return false, fmt.Errorf("save follow: %w", err)
 	}
-	return nil
+
+	return tag.RowsAffected() == 1, nil
+
 }
 
 // GetFollowerCount returns userID's follower count, maintained by a trigger

@@ -37,7 +37,7 @@ func TestFollow(t *testing.T) {
 		// arrange
 		svc, mockRepo, _ := newTestService(t, zap.NewNop())
 		saveErr := errors.New("save failed")
-		mockRepo.EXPECT().SaveFollow(ctx, f).Return(saveErr)
+		mockRepo.EXPECT().SaveFollow(ctx, f).Return(false, saveErr)
 
 		// act
 		gotErr := svc.Follow(ctx, f)
@@ -46,10 +46,24 @@ func TestFollow(t *testing.T) {
 		assert.ErrorIs(t, gotErr, saveErr)
 	})
 
+	t.Run("duplicate follow is a no-op: skips celebrity check and invalidation", func(t *testing.T) {
+		// arrange
+		svc, mockRepo, _ := newTestService(t, zap.NewNop())
+		mockRepo.EXPECT().SaveFollow(ctx, f).Return(false, nil)
+
+		// act
+		gotErr := svc.Follow(ctx, f)
+
+		// assert
+		// No .EXPECT() set on GetFollowerCount/InvalidateFeedByUser, so gomock
+		// fails the test if Follow calls either for a no-op save.
+		assert.NoError(t, gotErr)
+	})
+
 	t.Run("celebrity boundary: follower count == threshold skips invalidation", func(t *testing.T) {
 		// arrange
 		svc, mockRepo, _ := newTestService(t, zap.NewNop())
-		mockRepo.EXPECT().SaveFollow(ctx, f).Return(nil)
+		mockRepo.EXPECT().SaveFollow(ctx, f).Return(true, nil)
 		mockRepo.EXPECT().GetFollowerCount(ctx, followee).Return(int(testThreshold), nil)
 
 		// act
@@ -62,7 +76,7 @@ func TestFollow(t *testing.T) {
 	t.Run("non-celebrity boundary: count == threshold-1 invalidates the follower's feed", func(t *testing.T) {
 		// arrange
 		svc, mockRepo, mockInvalidator := newTestService(t, zap.NewNop())
-		mockRepo.EXPECT().SaveFollow(ctx, f).Return(nil)
+		mockRepo.EXPECT().SaveFollow(ctx, f).Return(true, nil)
 		mockRepo.EXPECT().GetFollowerCount(ctx, followee).Return(int(testThreshold)-1, nil)
 		mockInvalidator.EXPECT().InvalidateFeedByUser(ctx, follower).Return(nil)
 
@@ -78,7 +92,7 @@ func TestFollow(t *testing.T) {
 		core, logs := observer.New(zap.WarnLevel)
 		svc, mockRepo, mockInvalidator := newTestService(t, zap.New(core))
 		countErr := errors.New("db down")
-		mockRepo.EXPECT().SaveFollow(ctx, f).Return(nil)
+		mockRepo.EXPECT().SaveFollow(ctx, f).Return(true, nil)
 		mockRepo.EXPECT().GetFollowerCount(ctx, followee).Return(0, countErr)
 		mockInvalidator.EXPECT().InvalidateFeedByUser(ctx, follower).Return(nil)
 
@@ -95,7 +109,7 @@ func TestFollow(t *testing.T) {
 		core, logs := observer.New(zap.WarnLevel)
 		svc, mockRepo, mockInvalidator := newTestService(t, zap.New(core))
 		invalidateErr := errors.New("redis down")
-		mockRepo.EXPECT().SaveFollow(ctx, f).Return(nil)
+		mockRepo.EXPECT().SaveFollow(ctx, f).Return(true, nil)
 		mockRepo.EXPECT().GetFollowerCount(ctx, followee).Return(0, nil)
 		mockInvalidator.EXPECT().InvalidateFeedByUser(ctx, follower).Return(invalidateErr)
 

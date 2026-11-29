@@ -25,10 +25,11 @@ func TestSaveFollow(t *testing.T) {
 		followee := newTestUser(ctx, t, pool)
 
 		// act
-		gotErr := repo.SaveFollow(ctx, user.Follow{FollowerID: follower.ID, FolloweeID: followee.ID})
+		gotCreated, gotErr := repo.SaveFollow(ctx, user.Follow{FollowerID: follower.ID, FolloweeID: followee.ID})
 
 		// assert
 		require.NoError(t, gotErr)
+		assert.True(t, gotCreated, "should report created for a new follow")
 		assert.Equal(t, 1, countFollows(ctx, t, pool, follower.ID, followee.ID))
 		assert.Equal(t, 1, followerCount(ctx, t, pool, followee.ID), "follows trigger should increment the followee's follower_count")
 	})
@@ -41,13 +42,15 @@ func TestSaveFollow(t *testing.T) {
 		follower := newTestUser(ctx, t, pool)
 		followee := newTestUser(ctx, t, pool)
 		f := user.Follow{FollowerID: follower.ID, FolloweeID: followee.ID}
-		require.NoError(t, repo.SaveFollow(ctx, f), "failed to set up the initial follow")
+		_, setupErr := repo.SaveFollow(ctx, f)
+		require.NoError(t, setupErr, "failed to set up the initial follow")
 
 		// act
-		gotErr := repo.SaveFollow(ctx, f)
+		gotCreated, gotErr := repo.SaveFollow(ctx, f)
 
 		// assert
 		assert.NoError(t, gotErr, "re-saving an existing follow should succeed without duplicating it")
+		assert.False(t, gotCreated, "should report not-created for a duplicate follow")
 		assert.Equal(t, 1, countFollows(ctx, t, pool, follower.ID, followee.ID))
 		assert.Equal(t, 1, followerCount(ctx, t, pool, followee.ID), "ON CONFLICT should skip the row, so the trigger must not fire a second time")
 	})
@@ -60,10 +63,11 @@ func TestSaveFollow(t *testing.T) {
 		follower := newTestUser(ctx, t, pool)
 
 		// act
-		gotErr := repo.SaveFollow(ctx, user.Follow{FollowerID: follower.ID, FolloweeID: uuid.New()})
+		gotCreated, gotErr := repo.SaveFollow(ctx, user.Follow{FollowerID: follower.ID, FolloweeID: uuid.New()})
 
 		// assert
 		assert.ErrorIs(t, gotErr, user.ErrUserNotFound)
+		assert.False(t, gotCreated)
 	})
 
 	t.Run("fails when follower does not exist", func(t *testing.T) {
@@ -74,13 +78,14 @@ func TestSaveFollow(t *testing.T) {
 		followee := newTestUser(ctx, t, pool)
 
 		// act
-		gotErr := repo.SaveFollow(ctx, user.Follow{FollowerID: uuid.New(), FolloweeID: followee.ID})
+		gotCreated, gotErr := repo.SaveFollow(ctx, user.Follow{FollowerID: uuid.New(), FolloweeID: followee.ID})
 
 		// assert
 		// Only the followee_id foreign key is translated to ErrUserNotFound
 		// today, so a missing follower surfaces as a generic wrapped error.
 		assert.Error(t, gotErr)
 		assert.NotErrorIs(t, gotErr, user.ErrUserNotFound)
+		assert.False(t, gotCreated)
 	})
 
 	t.Run("fails when follower and followee are the same user", func(t *testing.T) {
@@ -91,12 +96,13 @@ func TestSaveFollow(t *testing.T) {
 		u := newTestUser(ctx, t, pool)
 
 		// act
-		gotErr := repo.SaveFollow(ctx, user.Follow{FollowerID: u.ID, FolloweeID: u.ID})
+		gotCreated, gotErr := repo.SaveFollow(ctx, user.Follow{FollowerID: u.ID, FolloweeID: u.ID})
 
 		// assert
 		// Pins the DB-level follows_no_self_follow CHECK constraint,
 		// independently of any service-layer check.
 		assert.Error(t, gotErr)
+		assert.False(t, gotCreated)
 	})
 
 	t.Run("context cancelled", func(t *testing.T) {
@@ -110,10 +116,11 @@ func TestSaveFollow(t *testing.T) {
 		cancel()
 
 		// act
-		gotErr := repo.SaveFollow(cancelCtx, user.Follow{FollowerID: follower.ID, FolloweeID: followee.ID})
+		gotCreated, gotErr := repo.SaveFollow(cancelCtx, user.Follow{FollowerID: follower.ID, FolloweeID: followee.ID})
 
 		// assert
 		assert.Error(t, gotErr, "should fail when context is already cancelled")
+		assert.False(t, gotCreated)
 	})
 }
 

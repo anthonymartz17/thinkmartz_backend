@@ -58,11 +58,12 @@ func (mr *MockRepositoryMockRecorder) GetFollowerCount(ctx, userID any) *gomock.
 }
 
 // SaveFollow mocks base method.
-func (m *MockRepository) SaveFollow(ctx context.Context, f user.Follow) error {
+func (m *MockRepository) SaveFollow(ctx context.Context, f user.Follow) (bool, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "SaveFollow", ctx, f)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // SaveFollow indicates an expected call of SaveFollow.

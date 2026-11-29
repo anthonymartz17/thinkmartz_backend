@@ -37,8 +37,8 @@ func NewService(r Repository, fi FeedInvalidator, l *zap.Logger, threshold confi
 	}
 }
 
-// Follow records that f.FollowerID follows f.FolloweeID, then invalidates
-// the follower's cached feed so the next read rebuilds it with the
+// Follow records that f.FollowerID follows f.FolloweeID, if follow request is not a duplicate,
+// the follower's cached feed is invalidated so the next read rebuilds it with the
 // followee's posts. Celebrity posts are merged at read time, so following
 // a celebrity leaves the cache alone.
 func (s *service) Follow(ctx context.Context, f Follow) error {
@@ -46,8 +46,14 @@ func (s *service) Follow(ctx context.Context, f Follow) error {
 		return ErrSelfFollow
 	}
 
-	if err := s.repo.SaveFollow(ctx, f); err != nil {
+	created, err := s.repo.SaveFollow(ctx, f)
+
+	if err != nil {
 		return err
+	}
+
+	if !created {
+		return nil
 	}
 
 	if s.isCelebrity(ctx, f.FolloweeID) {

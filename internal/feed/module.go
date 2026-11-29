@@ -2,6 +2,7 @@ package feed
 
 import (
 	"github.com/anthonymartz17/thinkmartz_backend/internal/post"
+	"github.com/anthonymartz17/thinkmartz_backend/internal/user"
 	"go.uber.org/fx"
 )
 
@@ -11,6 +12,7 @@ var Module = fx.Module("feed",
 		NewRedisRepo,
 		fx.As(new(Cache)),
 		fx.As(new(post.FeedWriter)),
+		fx.As(new(user.FeedInvalidator)),
 	)),
 	fx.Provide(
 		fx.Annotate(NewPostgresRepository,
