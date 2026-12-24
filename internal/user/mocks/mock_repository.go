@@ -42,6 +42,21 @@ func (m *MockRepository) EXPECT() *MockRepositoryMockRecorder {
 	return m.recorder
 }
 
+// DeleteFollow mocks base method.
+func (m *MockRepository) DeleteFollow(ctx context.Context, f user.Follow) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteFollow", ctx, f)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteFollow indicates an expected call of DeleteFollow.
+func (mr *MockRepositoryMockRecorder) DeleteFollow(ctx, f any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteFollow", reflect.TypeOf((*MockRepository)(nil).DeleteFollow), ctx, f)
+}
+
 // GetFollowerCount mocks base method.
 func (m *MockRepository) GetFollowerCount(ctx context.Context, userID uuid.UUID) (int, error) {
 	m.ctrl.T.Helper()

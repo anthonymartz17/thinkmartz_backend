@@ -122,6 +122,112 @@ func TestFollow(t *testing.T) {
 	})
 }
 
+func TestUnfollow(t *testing.T) {
+	ctx := t.Context()
+	follower := uuid.New()
+	followee := uuid.New()
+	f := user.Follow{FollowerID: follower, FolloweeID: followee}
+
+	t.Run("self-unfollow returns ErrSelfFollow, no repo or invalidator calls", func(t *testing.T) {
+		// arrange
+		svc, _, _ := newTestService(t, zap.NewNop())
+
+		// act
+		gotErr := svc.Unfollow(ctx, user.Follow{FollowerID: follower, FolloweeID: follower})
+
+		// assert
+		assert.ErrorIs(t, gotErr, user.ErrSelfFollow)
+	})
+
+	t.Run("not following: DeleteFollow reports not-removed, invalidator never called", func(t *testing.T) {
+		// arrange
+		svc, mockRepo, _ := newTestService(t, zap.NewNop())
+		mockRepo.EXPECT().GetFollowerCount(ctx, followee).Return(int(testThreshold)-1, nil)
+		mockRepo.EXPECT().DeleteFollow(ctx, f).Return(false, nil)
+
+		// act
+		gotErr := svc.Unfollow(ctx, f)
+
+		// assert
+		assert.NoError(t, gotErr)
+	})
+
+	t.Run("DeleteFollow error is returned", func(t *testing.T) {
+		// arrange
+		svc, mockRepo, _ := newTestService(t, zap.NewNop())
+		deleteErr := errors.New("delete failed")
+		mockRepo.EXPECT().GetFollowerCount(ctx, followee).Return(int(testThreshold)-1, nil)
+		mockRepo.EXPECT().DeleteFollow(ctx, f).Return(false, deleteErr)
+
+		// act
+		gotErr := svc.Unfollow(ctx, f)
+
+		// assert
+		assert.ErrorIs(t, gotErr, deleteErr)
+	})
+
+	t.Run("celebrity boundary: follower count == threshold skips invalidation", func(t *testing.T) {
+		// arrange
+		svc, mockRepo, _ := newTestService(t, zap.NewNop())
+		mockRepo.EXPECT().GetFollowerCount(ctx, followee).Return(int(testThreshold), nil)
+		mockRepo.EXPECT().DeleteFollow(ctx, f).Return(true, nil)
+
+		// act
+		gotErr := svc.Unfollow(ctx, f)
+
+		// assert
+		assert.NoError(t, gotErr)
+	})
+
+	t.Run("non-celebrity boundary: count == threshold-1 invalidates the follower's feed", func(t *testing.T) {
+		// arrange
+		svc, mockRepo, mockInvalidator := newTestService(t, zap.NewNop())
+		mockRepo.EXPECT().GetFollowerCount(ctx, followee).Return(int(testThreshold)-1, nil)
+		mockRepo.EXPECT().DeleteFollow(ctx, f).Return(true, nil)
+		mockInvalidator.EXPECT().InvalidateFeedByUser(ctx, follower).Return(nil)
+
+		// act
+		gotErr := svc.Unfollow(ctx, f)
+
+		// assert
+		assert.NoError(t, gotErr)
+	})
+
+	t.Run("GetFollowerCount error fails open to non-celebrity and logs a warning", func(t *testing.T) {
+		// arrange
+		core, logs := observer.New(zap.WarnLevel)
+		svc, mockRepo, mockInvalidator := newTestService(t, zap.New(core))
+		countErr := errors.New("db down")
+		mockRepo.EXPECT().GetFollowerCount(ctx, followee).Return(0, countErr)
+		mockRepo.EXPECT().DeleteFollow(ctx, f).Return(true, nil)
+		mockInvalidator.EXPECT().InvalidateFeedByUser(ctx, follower).Return(nil)
+
+		// act
+		gotErr := svc.Unfollow(ctx, f)
+
+		// assert
+		assert.NoError(t, gotErr)
+		assert.Equal(t, 1, logs.FilterMessage("get follower count failed").Len())
+	})
+
+	t.Run("invalidation failure is logged, not returned", func(t *testing.T) {
+		// arrange
+		core, logs := observer.New(zap.WarnLevel)
+		svc, mockRepo, mockInvalidator := newTestService(t, zap.New(core))
+		invalidateErr := errors.New("redis down")
+		mockRepo.EXPECT().GetFollowerCount(ctx, followee).Return(int(testThreshold)-1, nil)
+		mockRepo.EXPECT().DeleteFollow(ctx, f).Return(true, nil)
+		mockInvalidator.EXPECT().InvalidateFeedByUser(ctx, follower).Return(invalidateErr)
+
+		// act
+		gotErr := svc.Unfollow(ctx, f)
+
+		// assert
+		assert.NoError(t, gotErr, "invalidation failure should only be logged, not returned")
+		assert.Equal(t, 1, logs.FilterMessage("unfollow: invalidate feed failed").Len())
+	})
+}
+
 func newTestService(t *testing.T, logger *zap.Logger) (user.Service, *mocks.MockRepository, *mocks.MockFeedInvalidator) {
 	t.Helper()
 
