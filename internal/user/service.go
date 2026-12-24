@@ -11,6 +11,7 @@ import (
 // Service defines methods a concrete implementation must provide to be used by Handler.
 type Service interface {
 	Follow(ctx context.Context, f Follow) error
+	Unfollow(ctx context.Context, f Follow) error
 }
 
 // validates service implements Service
@@ -64,6 +65,44 @@ func (s *service) Follow(ctx context.Context, f Follow) error {
 		s.logger.Warn("invalidate feed failed",
 			zap.Error(err),
 			zap.Stringer("user_id", f.FollowerID),
+		)
+	}
+
+	return nil
+}
+
+// Unfollow removes the follow relationship from f.FollowerID to f.FolloweeID.
+// It is idempotent: unfollowing someone you don't follow returns nil.
+// Returns ErrSelfFollow if both IDs match and ErrUserNotFound if the
+// followee doesn't exist.
+func (s *service) Unfollow(ctx context.Context, f Follow) error {
+	if f.FollowerID == f.FolloweeID {
+		return ErrSelfFollow
+	}
+
+	isCeleb := s.isCelebrity(ctx, f.FolloweeID)
+
+	removed, err := s.repo.DeleteFollow(ctx, f)
+	if err != nil {
+		return err
+	}
+
+	if !removed {
+		return nil
+	}
+
+	// Celebrity posts aren't fanned out, so there's nothing cached to clear.
+	// Known gap: posts fanned out before the followee crossed the threshold
+	// stay in the feed until newer entries push them out.
+	if isCeleb {
+		return nil
+	}
+
+	if err := s.feedInvalidator.InvalidateFeedByUser(ctx, f.FollowerID); err != nil {
+		s.logger.Warn("unfollow: invalidate feed failed",
+			zap.String("follower_id", f.FollowerID.String()),
+			zap.String("followee_id", f.FolloweeID.String()),
+			zap.Error(err),
 		)
 	}
 
