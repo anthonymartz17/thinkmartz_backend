@@ -193,21 +193,29 @@ func TestUnfollow(t *testing.T) {
 		assert.NoError(t, gotErr)
 	})
 
-	t.Run("GetFollowerCount error fails open to non-celebrity and logs a warning", func(t *testing.T) {
+	t.Run("GetFollowerCount error is returned; DeleteFollow and invalidator never called", func(t *testing.T) {
 		// arrange
-		core, logs := observer.New(zap.WarnLevel)
-		svc, mockRepo, mockInvalidator := newTestService(t, zap.New(core))
+		svc, mockRepo, _ := newTestService(t, zap.NewNop())
 		countErr := errors.New("db down")
 		mockRepo.EXPECT().GetFollowerCount(ctx, followee).Return(0, countErr)
-		mockRepo.EXPECT().DeleteFollow(ctx, f).Return(true, nil)
-		mockInvalidator.EXPECT().InvalidateFeedByUser(ctx, follower).Return(nil)
 
 		// act
 		gotErr := svc.Unfollow(ctx, f)
 
 		// assert
-		assert.NoError(t, gotErr)
-		assert.Equal(t, 1, logs.FilterMessage("get follower count failed").Len())
+		assert.ErrorIs(t, gotErr, countErr)
+	})
+
+	t.Run("followee not found returns ErrUserNotFound", func(t *testing.T) {
+		// arrange
+		svc, mockRepo, _ := newTestService(t, zap.NewNop())
+		mockRepo.EXPECT().GetFollowerCount(ctx, followee).Return(0, user.ErrUserNotFound)
+
+		// act
+		gotErr := svc.Unfollow(ctx, f)
+
+		// assert
+		assert.ErrorIs(t, gotErr, user.ErrUserNotFound)
 	})
 
 	t.Run("invalidation failure is logged, not returned", func(t *testing.T) {

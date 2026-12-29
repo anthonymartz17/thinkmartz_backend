@@ -227,6 +227,74 @@ func TestDeleteFollow(t *testing.T) {
 	})
 }
 
+func TestGetFollowerCount(t *testing.T) {
+	t.Run("Success", func(t *testing.T) {
+		// arrange
+		ctx := t.Context()
+		pool := newTestPool(t)
+		repo := user.NewPostgresRepository(pool)
+		followee := newTestUser(ctx, t, pool)
+		for range 2 {
+			follower := newTestUser(ctx, t, pool)
+			_, setupErr := repo.SaveFollow(ctx, user.Follow{FollowerID: follower.ID, FolloweeID: followee.ID})
+			require.NoError(t, setupErr, "failed to set up follow")
+		}
+
+		// act
+		gotCount, gotErr := repo.GetFollowerCount(ctx, followee.ID)
+
+		// assert
+		require.NoError(t, gotErr)
+		assert.Equal(t, 2, gotCount)
+	})
+
+	t.Run("no followers returns 0", func(t *testing.T) {
+		// arrange
+		ctx := t.Context()
+		pool := newTestPool(t)
+		repo := user.NewPostgresRepository(pool)
+		u := newTestUser(ctx, t, pool)
+
+		// act
+		gotCount, gotErr := repo.GetFollowerCount(ctx, u.ID)
+
+		// assert
+		require.NoError(t, gotErr)
+		assert.Equal(t, 0, gotCount)
+	})
+
+	t.Run("user does not exist", func(t *testing.T) {
+		// arrange
+		ctx := t.Context()
+		pool := newTestPool(t)
+		repo := user.NewPostgresRepository(pool)
+
+		// act
+		gotCount, gotErr := repo.GetFollowerCount(ctx, uuid.New())
+
+		// assert
+		assert.ErrorIs(t, gotErr, user.ErrUserNotFound)
+		assert.Zero(t, gotCount)
+	})
+
+	t.Run("context cancelled", func(t *testing.T) {
+		// arrange
+		ctx := t.Context()
+		pool := newTestPool(t)
+		repo := user.NewPostgresRepository(pool)
+		u := newTestUser(ctx, t, pool)
+		cancelCtx, cancel := context.WithCancel(ctx)
+		cancel()
+
+		// act
+		gotCount, gotErr := repo.GetFollowerCount(cancelCtx, u.ID)
+
+		// assert
+		assert.Error(t, gotErr, "should fail when context is already cancelled")
+		assert.Zero(t, gotCount)
+	})
+}
+
 func countFollows(ctx context.Context, t *testing.T, pool *pgxpool.Pool, followerID, followeeID uuid.UUID) int {
 	t.Helper()
 

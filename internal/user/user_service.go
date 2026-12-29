@@ -2,6 +2,7 @@ package user
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/anthonymartz17/thinkmartz_backend/internal/config"
 	"github.com/google/uuid"
@@ -11,9 +12,9 @@ import (
 // validates service implements Service
 var _ Service = (*service)(nil)
 
-// service manages user relationships — currently just following — and
-// invalidates a follower's cached feed when a follow should change what
-// they see next.
+// service manages user relationships — following and unfollowing — and
+// invalidates a follower's cached feed when a follow or unfollow should
+// change what they see next.
 type service struct {
 	repo                        Repository
 	logger                      *zap.Logger
@@ -66,14 +67,23 @@ func (s *service) Follow(ctx context.Context, f Follow) error {
 }
 
 // Unfollow removes the follow relationship from f.FollowerID to f.FolloweeID.
-// It is idempotent: unfollowing someone you don't follow, or a user that
-// doesn't exist, returns nil. Returns ErrSelfFollow if both IDs match.
+// It is idempotent: unfollowing someone you don't follow returns nil.
+// Returns ErrSelfFollow if both IDs match and ErrUserNotFound if the
+// followee doesn't exist.
 func (s *service) Unfollow(ctx context.Context, f Follow) error {
 	if f.FollowerID == f.FolloweeID {
 		return ErrSelfFollow
 	}
+	// Read the count directly, not via isCelebrity (which swallows errors):
+	// it doubles as the existence check behind the 404 (FKs don't fire on
+	// DELETE) and as the celebrity check. Read before the DELETE, since the
+	// trigger decrements follower_count after it.
+	count, err := s.repo.GetFollowerCount(ctx, f.FolloweeID)
+	if err != nil {
+		return fmt.Errorf("unfollow: %w", err)
+	}
 
-	isCeleb := s.isCelebrity(ctx, f.FolloweeID)
+	isCeleb := count >= s.celebrityFollowersThreshold
 
 	removed, err := s.repo.DeleteFollow(ctx, f)
 	if err != nil {
