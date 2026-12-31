@@ -53,6 +53,23 @@ func (r *PostgresRepository) SaveFollow(ctx context.Context, f Follow) (bool, er
 
 }
 
+// DeleteFollow removes the follow relationship from follower to followee.
+// It reports whether a row was removed: false means the follower was not
+// following the followee, which is not an error. Existence of the followee
+// is not checked here; FK constraints don't fire on DELETE.
+func (r *PostgresRepository) DeleteFollow(ctx context.Context, f Follow) (bool, error) {
+	const query = `
+		DELETE FROM follows
+		WHERE follower_id = $1 AND followee_id = $2`
+
+	tag, err := r.pool.Exec(ctx, query, f.FollowerID, f.FolloweeID)
+	if err != nil {
+		return false, fmt.Errorf("delete follow: %w", err)
+	}
+
+	return tag.RowsAffected() == 1, nil
+}
+
 // GetFollowerCount returns userID's follower count, maintained by a trigger
 // on the follows table rather than computed on read. Returns ErrUserNotFound
 // if userID does not exist.
